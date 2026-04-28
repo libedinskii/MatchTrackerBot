@@ -5,6 +5,7 @@ import org.telegram.telegrambots.meta.TelegramBotsApi;
 import org.telegram.telegrambots.updatesreceivers.DefaultBotSession;
 import ru.matchtracker.bot.MatchTrackerBot;
 import ru.matchtracker.config.DatabaseInitializer;
+import ru.matchtracker.service.ApiFootballClient;
 import ru.matchtracker.service.DataSyncService;
 import ru.matchtracker.service.NotificationScheduler;
 
@@ -14,6 +15,9 @@ public class Main {
     public static void main(String[] args) {
         try {
             DatabaseInitializer.init();
+
+            ApiFootballClient apiFootballClient = new ApiFootballClient();
+            System.out.println(apiFootballClient.fetchLeagues().toPrettyString());
 
             // ВРЕМЕННО: синхронизация только одной лиги
 //            DataSyncService dataSyncService = new DataSyncService();
