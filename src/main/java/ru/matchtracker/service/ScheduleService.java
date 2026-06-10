@@ -1,6 +1,7 @@
 package ru.matchtracker.service;
 
 import ru.matchtracker.model.ScheduleMatch;
+import ru.matchtracker.util.TeamNameNormalizer;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -80,26 +81,30 @@ public class ScheduleService {
         int season = "wc".equals(leagueCode) ? 2026 : DEFAULT_SEASON;
 
         String sql = """
-                SELECT matchday, home_team, away_team, kickoff_utc, stage, group_name
-                FROM league_matches
-                WHERE league_code = ?
-                  AND season = ?
-                  AND (home_team = ? OR away_team = ?)
-                ORDER BY kickoff_utc ASC
-                """;
+            SELECT matchday, home_team, away_team, kickoff_utc, stage, group_name
+            FROM league_matches
+            WHERE league_code = ? AND season = ?
+            ORDER BY kickoff_utc ASC
+            """;
 
         try (Connection conn = DriverManager.getConnection(URL);
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             stmt.setString(1, leagueCode);
             stmt.setInt(2, season);
-            stmt.setString(3, teamName);
-            stmt.setString(4, teamName);
 
             try (ResultSet rs = stmt.executeQuery()) {
                 ZonedDateTime now = ZonedDateTime.now(USER_ZONE);
 
                 while (rs.next()) {
+                    String homeTeam = rs.getString("home_team");
+                    String awayTeam = rs.getString("away_team");
+
+                    if (!TeamNameNormalizer.sameTeam(homeTeam, teamName)
+                            && !TeamNameNormalizer.sameTeam(awayTeam, teamName)) {
+                        continue;
+                    }
+
                     String kickoffUtc = rs.getString("kickoff_utc");
                     ZonedDateTime kickoffLocal = parseKickoff(kickoffUtc);
 
@@ -113,8 +118,8 @@ public class ScheduleService {
 
                     matches.add(new ScheduleMatch(
                             rs.getInt("matchday"),
-                            rs.getString("home_team"),
-                            rs.getString("away_team"),
+                            homeTeam,
+                            awayTeam,
                             kickoffUtc,
                             formatKickoff(kickoffUtc),
                             rs.getString("stage"),

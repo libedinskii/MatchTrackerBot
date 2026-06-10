@@ -20,6 +20,7 @@ import ru.matchtracker.service.ScheduleService;
 import ru.matchtracker.service.StatisticsService;
 import ru.matchtracker.service.SubscriptionService;
 import ru.matchtracker.service.TableService;
+import ru.matchtracker.util.TeamNameNormalizer;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -561,7 +562,7 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
 
             List<String> secondTeams = new ArrayList<>();
             for (String team : teams) {
-                if (!team.equalsIgnoreCase(firstTeam)) {
+                if (!TeamNameNormalizer.sameTeam(team, firstTeam)) {
                     secondTeams.add(team);
                 }
             }
