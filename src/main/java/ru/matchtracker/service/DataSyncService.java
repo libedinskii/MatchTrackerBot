@@ -38,11 +38,14 @@ public class DataSyncService {
             try (PreparedStatement insertStmt = conn.prepareStatement("""
                     INSERT INTO league_matches (
                         league_code, season, matchday, home_team, away_team,
-                        kickoff_utc, status, home_score, away_score, api_match_id, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        kickoff_utc, status, stage, group_name,
+                        home_score, away_score, api_match_id, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """)) {
 
                 for (JsonNode match : matches) {
+                    JsonNode fullTime = match.path("score").path("fullTime");
+
                     insertStmt.setString(1, leagueCode);
                     insertStmt.setInt(2, season);
                     insertStmt.setInt(3, match.path("matchday").asInt(0));
@@ -50,13 +53,12 @@ public class DataSyncService {
                     insertStmt.setString(5, match.path("awayTeam").path("name").asText(""));
                     insertStmt.setString(6, match.path("utcDate").asText(""));
                     insertStmt.setString(7, match.path("status").asText(""));
-
-                    JsonNode fullTime = match.path("score").path("fullTime");
-                    insertStmt.setInt(8, fullTime.path("home").asInt(0));
-                    insertStmt.setInt(9, fullTime.path("away").asInt(0));
-
-                    insertStmt.setInt(10, match.path("id").asInt(0));
-                    insertStmt.setString(11, LocalDateTime.now().toString());
+                    insertStmt.setString(8, match.path("stage").asText(""));
+                    insertStmt.setString(9, match.path("group").asText(""));
+                    insertStmt.setInt(10, fullTime.path("home").asInt(0));
+                    insertStmt.setInt(11, fullTime.path("away").asInt(0));
+                    insertStmt.setInt(12, match.path("id").asInt(0));
+                    insertStmt.setString(13, LocalDateTime.now().toString());
 
                     insertStmt.addBatch();
                 }
@@ -85,7 +87,6 @@ public class DataSyncService {
                 deleteStmt.executeUpdate();
             }
 
-            // Обычно берём первую основную таблицу standings[0].table
             JsonNode tableRows = standings.isArray() && standings.size() > 0
                     ? standings.get(0).path("table")
                     : null;
@@ -161,7 +162,7 @@ public class DataSyncService {
                     insertStmt.setString(4, scorer.path("player").path("name").asText(""));
                     insertStmt.setString(5, scorer.path("team").path("name").asText(""));
                     insertStmt.setInt(6, scorer.path("goals").asInt(0));
-                    insertStmt.setInt(7, 0); // assists пока не заполняем
+                    insertStmt.setInt(7, 0);
                     insertStmt.setInt(8, rank++);
                     insertStmt.setString(9, LocalDateTime.now().toString());
 

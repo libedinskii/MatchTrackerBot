@@ -19,7 +19,9 @@ public class FootballDataApiClient {
             "en1", "PL",
             "es1", "PD",
             "it1", "SA",
-            "fr1", "FL1"
+            "fr1", "FL1",
+            "cl", "CL",
+            "wc", "WC"
     );
 
     private final OkHttpClient client;

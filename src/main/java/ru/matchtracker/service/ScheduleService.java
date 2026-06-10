@@ -25,8 +25,10 @@ public class ScheduleService {
     public List<ScheduleMatch> getLeagueSchedule(String leagueCode) {
         List<ScheduleMatch> matches = new ArrayList<>();
 
+        int season = "wc".equals(leagueCode) ? 2026 : DEFAULT_SEASON;
+
         String sql = """
-                SELECT matchday, home_team, away_team, kickoff_utc
+                SELECT matchday, home_team, away_team, kickoff_utc, stage, group_name
                 FROM league_matches
                 WHERE league_code = ? AND season = ?
                 ORDER BY kickoff_utc ASC
@@ -36,7 +38,7 @@ public class ScheduleService {
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             stmt.setString(1, leagueCode);
-            stmt.setInt(2, DEFAULT_SEASON);
+            stmt.setInt(2, season);
 
             try (ResultSet rs = stmt.executeQuery()) {
                 ZonedDateTime now = ZonedDateTime.now(USER_ZONE);
@@ -49,7 +51,6 @@ public class ScheduleService {
                         continue;
                     }
 
-                    // Только будущие матчи
                     if (kickoffLocal.isBefore(now)) {
                         continue;
                     }
@@ -59,7 +60,9 @@ public class ScheduleService {
                             rs.getString("home_team"),
                             rs.getString("away_team"),
                             kickoffUtc,
-                            formatKickoff(kickoffUtc)
+                            formatKickoff(kickoffUtc),
+                            rs.getString("stage"),
+                            rs.getString("group_name")
                     ));
                 }
             }
@@ -74,8 +77,10 @@ public class ScheduleService {
     public List<ScheduleMatch> getTeamSchedule(String leagueCode, String teamName) {
         List<ScheduleMatch> matches = new ArrayList<>();
 
+        int season = "wc".equals(leagueCode) ? 2026 : DEFAULT_SEASON;
+
         String sql = """
-                SELECT matchday, home_team, away_team, kickoff_utc
+                SELECT matchday, home_team, away_team, kickoff_utc, stage, group_name
                 FROM league_matches
                 WHERE league_code = ?
                   AND season = ?
@@ -87,7 +92,7 @@ public class ScheduleService {
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             stmt.setString(1, leagueCode);
-            stmt.setInt(2, DEFAULT_SEASON);
+            stmt.setInt(2, season);
             stmt.setString(3, teamName);
             stmt.setString(4, teamName);
 
@@ -102,7 +107,6 @@ public class ScheduleService {
                         continue;
                     }
 
-                    // Только будущие матчи
                     if (kickoffLocal.isBefore(now)) {
                         continue;
                     }
@@ -112,7 +116,9 @@ public class ScheduleService {
                             rs.getString("home_team"),
                             rs.getString("away_team"),
                             kickoffUtc,
-                            formatKickoff(kickoffUtc)
+                            formatKickoff(kickoffUtc),
+                            rs.getString("stage"),
+                            rs.getString("group_name")
                     ));
                 }
             }

@@ -53,6 +53,8 @@ public class DatabaseInitializer {
                         away_team TEXT NOT NULL,
                         kickoff_utc TEXT NOT NULL,
                         status TEXT,
+                        stage TEXT,
+                        group_name TEXT,
                         home_score INTEGER,
                         away_score INTEGER,
                         api_match_id INTEGER,
@@ -107,6 +109,7 @@ public class DatabaseInitializer {
                         UNIQUE(league_code, season, data_type)
                     );
                     """);
+
 
             System.out.println("База данных matchtracker.db успешно инициализирована.");
 

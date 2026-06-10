@@ -2,6 +2,7 @@ package ru.matchtracker.bot;
 
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.ReplyKeyboardMarkup;
@@ -21,7 +22,9 @@ import ru.matchtracker.service.SubscriptionService;
 import ru.matchtracker.service.TableService;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class MatchTrackerBot extends TelegramLongPollingBot {
 
@@ -29,6 +32,11 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
     private static final int MAX_MESSAGE_LENGTH = 4000;
 
     private final BotConfig botConfig = new BotConfig();
+
+    private final Map<Long, String> compareLeagueByChat = new HashMap<>();
+    private final Map<Long, String> compareFirstTeamByChat = new HashMap<>();
+
+    private Integer currentCallbackMessageId;
 
     @Override
     public String getBotUsername() {
@@ -71,6 +79,8 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
             showSubscriptionsMenu(chatId);
         } else if (text.equals("📊 Статистика")) {
             showStatisticsMenu(chatId);
+        } else if (text.equals("⚖️ Сравнение команд")) {
+            showCompareTeamsMenu(chatId);
         } else if (text.equals("⭐ Любимая команда")) {
             showFavoriteTeamMenu(chatId);
         } else if (text.equals("/subscribe")) {
@@ -87,6 +97,32 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
     private void handleCallback(Update update) throws Exception {
         String data = update.getCallbackQuery().getData();
         long chatId = update.getCallbackQuery().getMessage().getChatId();
+        currentCallbackMessageId = update.getCallbackQuery().getMessage().getMessageId();
+
+        if (data.equals("back_matches")) {
+            showMatchesMenu(chatId);
+            return;
+        }
+
+        if (data.equals("back_tables")) {
+            showTablesMenu(chatId);
+            return;
+        }
+
+        if (data.equals("back_subscriptions")) {
+            showSubscriptionsMenu(chatId);
+            return;
+        }
+
+        if (data.equals("back_compare")) {
+            showCompareTeamsMenu(chatId);
+            return;
+        }
+
+        if (data.equals("back_favorite")) {
+            showFavoriteTeamMenu(chatId);
+            return;
+        }
 
         if (data.startsWith("league_")) {
             handleLeagueCallback(chatId, data);
@@ -100,6 +136,8 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
             handleSubscriptionCallback(chatId, data);
         } else if (data.startsWith("stats_")) {
             handleStatisticsCallback(chatId, data);
+        } else if (data.startsWith("compare_")) {
+            handleCompareTeamsCallback(chatId, data);
         } else if (data.startsWith("favorite_") || data.equals("favorite_card")) {
             handleFavoriteTeamCallback(chatId, data);
         }
@@ -112,7 +150,11 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
         List<ScheduleMatch> scheduleMatches = scheduleService.getLeagueSchedule(leagueCode);
 
         if (scheduleMatches.isEmpty()) {
-            sendText(chatId, "Для лиги " + getLeagueName(leagueCode) + " расписание пока не добавлено.");
+            execute(SendMessage.builder()
+                    .chatId(String.valueOf(chatId))
+                    .text("Для лиги " + getLeagueName(leagueCode) + " расписание пока не добавлено.")
+                    .replyMarkup(buildSingleBackKeyboard("back_matches"))
+                    .build());
             return;
         }
 
@@ -121,15 +163,17 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                 .append(getLeagueName(leagueCode))
                 .append(":\n\n");
 
-        int currentRound = -1;
+        String currentHeader = "";
         int limit = Math.min(scheduleMatches.size(), 10);
 
         for (int i = 0; i < limit; i++) {
             ScheduleMatch match = scheduleMatches.get(i);
 
-            if (match.getRound() != currentRound) {
-                currentRound = match.getRound();
-                message.append("🏁 Тур ").append(currentRound).append("\n");
+            String header = buildCompetitionHeader(leagueCode, match);
+
+            if (!header.equals(currentHeader)) {
+                currentHeader = header;
+                message.append(header).append("\n");
             }
 
             message.append(match.getHomeTeam())
@@ -144,7 +188,11 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
             message.append("Показаны ближайшие 10 матчей.");
         }
 
-        sendText(chatId, message.toString());
+        execute(SendMessage.builder()
+                .chatId(String.valueOf(chatId))
+                .text(message.toString())
+                .replyMarkup(buildSingleBackKeyboard("back_matches"))
+                .build());
     }
 
     private void handleTableCallback(long chatId, String data) throws Exception {
@@ -157,7 +205,11 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
         List<TableEntry> table = tableService.getLeagueTable(leagueCode);
 
         if (table.isEmpty()) {
-            sendText(chatId, "Для лиги " + getLeagueName(leagueCode) + " таблица пока не добавлена.");
+            execute(SendMessage.builder()
+                    .chatId(String.valueOf(chatId))
+                    .text("Для лиги " + getLeagueName(leagueCode) + " таблица пока не добавлена.")
+                    .replyMarkup(buildSingleBackKeyboard("back_tables"))
+                    .build());
             return;
         }
 
@@ -168,19 +220,29 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
         sendMessage.setText(tableText);
         sendMessage.setParseMode("HTML");
 
+        List<List<InlineKeyboardButton>> rows;
         if (!fullTable) {
-            List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+            rows = new ArrayList<>();
             rows.add(List.of(
                     InlineKeyboardButton.builder()
                             .text("📋 Показать полностью")
                             .callbackData("table_full_" + leagueCode)
                             .build()
             ));
-
-            InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
-            keyboard.setKeyboard(rows);
-            sendMessage.setReplyMarkup(keyboard);
+        } else {
+            rows = new ArrayList<>();
         }
+
+        rows.add(List.of(
+                InlineKeyboardButton.builder()
+                        .text("⬅️ Назад")
+                        .callbackData("back_tables")
+                        .build()
+        ));
+
+        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
+        keyboard.setKeyboard(rows);
+        sendMessage.setReplyMarkup(keyboard);
 
         execute(sendMessage);
     }
@@ -195,7 +257,11 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                     new Subscription(chatId, leagueCode, 60)
             );
 
-            sendText(chatId, "✅ Подписка оформлена. Уведомление придет за 60 минут до матча.");
+            execute(SendMessage.builder()
+                    .chatId(String.valueOf(chatId))
+                    .text("✅ Подписка оформлена. Уведомление придет за 60 минут до матча.")
+                    .replyMarkup(buildSingleBackKeyboard("back_subscriptions"))
+                    .build());
             return;
         }
 
@@ -203,19 +269,21 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
             String leagueCode = data.replace("unsubscribe_", "");
             boolean removed = subscriptionService.removeSubscription(chatId, leagueCode);
 
-            sendText(chatId, removed
-                    ? "✅ Подписка удалена."
-                    : "ℹ️ Подписка не найдена.");
+            execute(SendMessage.builder()
+                    .chatId(String.valueOf(chatId))
+                    .text(removed ? "✅ Подписка удалена." : "ℹ️ Подписка не найдена.")
+                    .replyMarkup(buildSingleBackKeyboard("back_subscriptions"))
+                    .build());
             return;
         }
 
         if (data.equals("menu_subscribe")) {
-            sendLeagueSelectionMenu(chatId, "Выберите лигу для подписки:", "subscribe_");
+            sendLeagueSelectionMenuWithBack(chatId, "Выберите лигу для подписки:", "subscribe_", "back_subscriptions");
             return;
         }
 
         if (data.equals("menu_unsubscribe")) {
-            sendLeagueSelectionMenu(chatId, "Выберите лигу, от которой хотите отписаться:", "unsubscribe_");
+            sendLeagueSelectionMenuWithBack(chatId, "Выберите лигу, от которой хотите отписаться:", "unsubscribe_", "back_subscriptions");
             return;
         }
 
@@ -226,17 +294,57 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
 
     private void handleStatisticsCallback(long chatId, String data) throws Exception {
         if (data.equals("stats_menu_scorers")) {
-            sendStatsLeagueMenu(chatId, "scorers");
+            returnToStatsLeagueMenu(chatId, "scorers", getCurrentCallbackMessageId());
             return;
         }
 
         if (data.equals("stats_menu_assists")) {
-            sendStatsLeagueMenu(chatId, "assists");
+            returnToStatsLeagueMenu(chatId, "assists", getCurrentCallbackMessageId());
             return;
         }
 
         if (data.equals("stats_menu_rating")) {
-            sendStatsLeagueMenu(chatId, "rating");
+            returnToStatsLeagueMenu(chatId, "rating", getCurrentCallbackMessageId());
+            return;
+        }
+
+        if (data.equals("stats_menu_goalpluspass")) {
+            returnToStatsLeagueMenu(chatId, "goalpluspass", getCurrentCallbackMessageId());
+            return;
+        }
+
+        if (data.equals("stats_menu_playeroftheleague")) {
+            returnToStatsLeagueMenu(chatId, "playeroftheleague", getCurrentCallbackMessageId());
+            return;
+        }
+
+        if (data.equals("stats_back_menu")) {
+            editMessage(chatId, getCurrentCallbackMessageId(), "📊 Выберите тип статистики:", buildStatisticsKeyboard());
+            return;
+        }
+
+        if (data.equals("stats_back_scorers")) {
+            returnToStatsLeagueMenu(chatId, "scorers", getCurrentCallbackMessageId());
+            return;
+        }
+
+        if (data.equals("stats_back_assists")) {
+            returnToStatsLeagueMenu(chatId, "assists", getCurrentCallbackMessageId());
+            return;
+        }
+
+        if (data.equals("stats_back_rating")) {
+            returnToStatsLeagueMenu(chatId, "rating", getCurrentCallbackMessageId());
+            return;
+        }
+
+        if (data.equals("stats_back_goalpluspass")) {
+            returnToStatsLeagueMenu(chatId, "goalpluspass", getCurrentCallbackMessageId());
+            return;
+        }
+
+        if (data.equals("stats_back_playeroftheleague")) {
+            returnToStatsLeagueMenu(chatId, "playeroftheleague", getCurrentCallbackMessageId());
             return;
         }
 
@@ -247,7 +355,10 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
             List<PlayerStat> scorers = statisticsService.getTopScorers(leagueCode, CURRENT_SEASON);
 
             if (scorers.isEmpty()) {
-                sendText(chatId, "Статистика бомбардиров для лиги " + getLeagueName(leagueCode) + " пока недоступна.");
+                editMessage(chatId,
+                        getCurrentCallbackMessageId(),
+                        "Статистика бомбардиров для лиги " + getLeagueName(leagueCode) + " пока недоступна.",
+                        buildStatsResultKeyboard("scorers"));
                 return;
             }
 
@@ -269,7 +380,7 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                 }
             }
 
-            sendText(chatId, message.toString());
+            editMessage(chatId, getCurrentCallbackMessageId(), message.toString(), buildStatsResultKeyboard("scorers"));
             return;
         }
 
@@ -278,7 +389,10 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
             List<PlayerStat> assistants = statisticsService.getTopAssists(leagueCode, CURRENT_SEASON);
 
             if (assistants.isEmpty()) {
-                sendText(chatId, "Статистика ассистентов для лиги " + getLeagueName(leagueCode) + " пока недоступна.");
+                editMessage(chatId,
+                        getCurrentCallbackMessageId(),
+                        "Статистика ассистентов для лиги " + getLeagueName(leagueCode) + " пока недоступна.",
+                        buildStatsResultKeyboard("assists"));
                 return;
             }
 
@@ -300,7 +414,7 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                 }
             }
 
-            sendText(chatId, message.toString());
+            editMessage(chatId, getCurrentCallbackMessageId(), message.toString(), buildStatsResultKeyboard("assists"));
             return;
         }
 
@@ -309,7 +423,10 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
             List<PlayerStat> ratedPlayers = statisticsService.getTopRatedPlayers(leagueCode, CURRENT_SEASON);
 
             if (ratedPlayers.isEmpty()) {
-                sendText(chatId, "Рейтинг игроков для лиги " + getLeagueName(leagueCode) + " пока недоступен.");
+                editMessage(chatId,
+                        getCurrentCallbackMessageId(),
+                        "Рейтинг игроков для лиги " + getLeagueName(leagueCode) + " пока недоступен.",
+                        buildStatsResultKeyboard("rating"));
                 return;
             }
 
@@ -322,10 +439,12 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                         .append(player.getPlayerName())
                         .append(" — ")
                         .append(player.getTeamName())
+                        .append("\nГолы: ")
+                        .append(player.getGoals())
+                        .append("\nАссисты: ")
+                        .append(player.getAssists())
                         .append("\nImpact Score: ")
                         .append(String.format("%.2f", player.getImpactScore()))
-                        .append("\nСредний рейтинг: ")
-                        .append(String.format("%.2f", player.getAverageRating()))
                         .append("\n\n");
 
                 if (index > 10) {
@@ -333,15 +452,212 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                 }
             }
 
+            editMessage(chatId, getCurrentCallbackMessageId(), message.toString(), buildStatsResultKeyboard("rating"));
+            return;
+        }
+
+        if (data.startsWith("stats_goalpluspass_")) {
+            String leagueCode = data.replace("stats_goalpluspass_", "");
+            List<PlayerStat> players = statisticsService.getTopGoalPlusPass(leagueCode, CURRENT_SEASON);
+
+            if (players.isEmpty()) {
+                editMessage(chatId,
+                        getCurrentCallbackMessageId(),
+                        "Статистика гол + пас для лиги " + getLeagueName(leagueCode) + " пока недоступна.",
+                        buildStatsResultKeyboard("goalpluspass"));
+                return;
+            }
+
+            StringBuilder message = new StringBuilder("🔥 Топ 5 по показателю гол + пас " + getLeagueName(leagueCode) + ":\n\n");
+
+            int index = 1;
+            for (PlayerStat player : players) {
+                int goalPlusPass = player.getGoals() + player.getAssists();
+
+                message.append(index++)
+                        .append(") ")
+                        .append(player.getPlayerName())
+                        .append(" — ")
+                        .append(player.getTeamName())
+                        .append("\nГолы: ")
+                        .append(player.getGoals())
+                        .append("\nАссисты: ")
+                        .append(player.getAssists())
+                        .append("\nГол + пас: ")
+                        .append(goalPlusPass)
+                        .append("\n\n");
+
+                if (index > 5) {
+                    break;
+                }
+            }
+
+            editMessage(chatId, getCurrentCallbackMessageId(), message.toString(), buildStatsResultKeyboard("goalpluspass"));
+            return;
+        }
+
+        if (data.startsWith("stats_playeroftheleague_")) {
+            String leagueCode = data.replace("stats_playeroftheleague_", "");
+            List<PlayerStat> ratedPlayers = statisticsService.getTopRatedPlayers(leagueCode, CURRENT_SEASON);
+
+            if (ratedPlayers.isEmpty()) {
+                editMessage(chatId,
+                        getCurrentCallbackMessageId(),
+                        "Игрок лиги для " + getLeagueName(leagueCode) + " пока недоступен.",
+                        buildStatsResultKeyboard("playeroftheleague"));
+                return;
+            }
+
+            PlayerStat bestPlayer = ratedPlayers.get(0);
+
+            String message = "🏅 Игрок лиги " + getLeagueName(leagueCode) + ":\n\n"
+                    + bestPlayer.getPlayerName() + " — " + bestPlayer.getTeamName()
+                    + "\nГолы: " + bestPlayer.getGoals()
+                    + "\nАссисты: " + bestPlayer.getAssists()
+                    + "\nImpact Score: " + String.format("%.2f", bestPlayer.getImpactScore());
+
+            editMessage(chatId, getCurrentCallbackMessageId(), message, buildStatsResultKeyboard("playeroftheleague"));
+        }
+    }
+
+    private void handleCompareTeamsCallback(long chatId, String data) throws Exception {
+        TableService tableService = new TableService();
+
+        if (data.equals("compare_menu")) {
+            sendLeagueSelectionMenuWithBack(chatId, "Выберите лигу для сравнения команд:", "compare_league_", "back_compare");
+            return;
+        }
+
+        if (data.startsWith("compare_league_")) {
+            String leagueCode = data.replace("compare_league_", "");
+            compareLeagueByChat.put(chatId, leagueCode);
+            compareFirstTeamByChat.remove(chatId);
+
+            List<String> teams = tableService.getLeagueTeams(leagueCode);
+            if (teams.isEmpty()) {
+                sendText(chatId, "Список команд для " + getLeagueName(leagueCode) + " пока недоступен.");
+                return;
+            }
+
+            sendTeamSelection(chatId, teams, "Выберите первую команду:", "compare_team1_", "back_compare");
+            return;
+        }
+
+        if (data.startsWith("compare_team1_")) {
+            String leagueCode = compareLeagueByChat.get(chatId);
+            if (leagueCode == null) {
+                sendText(chatId, "Сначала выберите лигу для сравнения.");
+                return;
+            }
+
+            String firstTeam = data.replace("compare_team1_", "");
+            compareFirstTeamByChat.put(chatId, firstTeam);
+
+            List<String> teams = tableService.getLeagueTeams(leagueCode);
+            if (teams.isEmpty()) {
+                sendText(chatId, "Список команд недоступен.");
+                return;
+            }
+
+            List<String> secondTeams = new ArrayList<>();
+            for (String team : teams) {
+                if (!team.equalsIgnoreCase(firstTeam)) {
+                    secondTeams.add(team);
+                }
+            }
+
+            sendTeamSelection(chatId, secondTeams, "Выберите вторую команду:", "compare_team2_", "back_compare");
+            return;
+        }
+
+        if (data.startsWith("compare_team2_")) {
+            String leagueCode = compareLeagueByChat.get(chatId);
+            String firstTeam = compareFirstTeamByChat.get(chatId);
+
+            if (leagueCode == null || firstTeam == null) {
+                sendText(chatId, "Сначала выберите лигу и первую команду.");
+                return;
+            }
+
+            String secondTeam = data.replace("compare_team2_", "");
+
+            TableEntry firstEntry = tableService.getTeamEntry(leagueCode, firstTeam);
+            TableEntry secondEntry = tableService.getTeamEntry(leagueCode, secondTeam);
+
+            if (firstEntry == null || secondEntry == null) {
+                sendText(chatId, "Не удалось получить данные для сравнения команд.");
+                return;
+            }
+
+            StringBuilder message = new StringBuilder();
+            message.append("⚖️ Сравнение команд\n\n");
+            message.append("🏆 ").append(getLeagueName(leagueCode)).append("\n\n");
+
+            message.append("1️⃣ ").append(firstEntry.getTeamName()).append("\n")
+                    .append("Место: ").append(firstEntry.getPosition()).append("\n")
+                    .append("Очки: ").append(firstEntry.getPoints()).append("\n")
+                    .append("Игры: ").append(firstEntry.getPlayed()).append("\n")
+                    .append("Победы: ").append(firstEntry.getWins()).append("\n")
+                    .append("Ничьи: ").append(firstEntry.getDraws()).append("\n")
+                    .append("Поражения: ").append(firstEntry.getLosses()).append("\n")
+                    .append("Мячи: ").append(firstEntry.getGoalsFor()).append(":").append(firstEntry.getGoalsAgainst()).append("\n")
+                    .append("Разница: ").append(firstEntry.getGoalDifference() >= 0 ? "+" : "").append(firstEntry.getGoalDifference()).append("\n\n");
+
+            message.append("2️⃣ ").append(secondEntry.getTeamName()).append("\n")
+                    .append("Место: ").append(secondEntry.getPosition()).append("\n")
+                    .append("Очки: ").append(secondEntry.getPoints()).append("\n")
+                    .append("Игры: ").append(secondEntry.getPlayed()).append("\n")
+                    .append("Победы: ").append(secondEntry.getWins()).append("\n")
+                    .append("Ничьи: ").append(secondEntry.getDraws()).append("\n")
+                    .append("Поражения: ").append(secondEntry.getLosses()).append("\n")
+                    .append("Мячи: ").append(secondEntry.getGoalsFor()).append(":").append(secondEntry.getGoalsAgainst()).append("\n")
+                    .append("Разница: ").append(secondEntry.getGoalDifference() >= 0 ? "+" : "").append(secondEntry.getGoalDifference());
+
+            compareLeagueByChat.remove(chatId);
+            compareFirstTeamByChat.remove(chatId);
+
             sendText(chatId, message.toString());
         }
+    }
+
+    private void sendTeamSelection(long chatId,
+                                   List<String> teams,
+                                   String text,
+                                   String callbackPrefix,
+                                   String backCallback) throws Exception {
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+
+        for (String team : teams) {
+            rows.add(List.of(
+                    InlineKeyboardButton.builder()
+                            .text(team)
+                            .callbackData(callbackPrefix + team)
+                            .build()
+            ));
+        }
+
+        rows.add(List.of(
+                InlineKeyboardButton.builder()
+                        .text("⬅️ Назад")
+                        .callbackData(backCallback)
+                        .build()
+        ));
+
+        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
+        keyboard.setKeyboard(rows);
+
+        execute(SendMessage.builder()
+                .chatId(String.valueOf(chatId))
+                .text(text)
+                .replyMarkup(keyboard)
+                .build());
     }
 
     private void handleFavoriteTeamCallback(long chatId, String data) throws Exception {
         FavoriteTeamService favoriteTeamService = new FavoriteTeamService();
 
         if (data.equals("favorite_select")) {
-            sendLeagueSelectionMenu(chatId, "Выберите лигу вашей любимой команды:", "favorite_league_");
+            sendLeagueSelectionMenuWithBack(chatId, "Выберите лигу вашей любимой команды:", "favorite_league_", "back_favorite");
             return;
         }
 
@@ -363,6 +679,13 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                         .callbackData("favorite_team_" + leagueCode + "|" + team)
                         .build()));
             }
+
+            rows.add(List.of(
+                    InlineKeyboardButton.builder()
+                            .text("⬅️ Назад")
+                            .callbackData("back_favorite")
+                            .build()
+            ));
 
             InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
             keyboard.setKeyboard(rows);
@@ -550,10 +873,11 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
         row2.add(new KeyboardButton("📊 Статистика"));
 
         KeyboardRow row3 = new KeyboardRow();
+        row3.add(new KeyboardButton("⚖️ Сравнение команд"));
         row3.add(new KeyboardButton("⭐ Любимая команда"));
-        row3.add(new KeyboardButton("ℹ️ Помощь"));
 
         KeyboardRow row4 = new KeyboardRow();
+        row4.add(new KeyboardButton("ℹ️ Помощь"));
         row4.add(new KeyboardButton("🏠 Главное меню"));
 
         keyboard.add(row1);
@@ -568,13 +892,17 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                 .text("""
                         Добро пожаловать в Match Tracker Bot ⚽
 
-                        Здесь вы можете:
-                        • смотреть ближайшие матчи
-                        • просматривать таблицы лиг
-                        • управлять подписками
-                        • получать статистику
+                        Для начала работы ничего вводить не нужно — просто выбирайте нужный раздел кнопками ниже.
 
-                        Выберите нужный раздел:
+                        Доступные возможности:
+                        • ⚽ Матчи — просмотр расписания
+                        • 🏆 Таблицы — турнирные таблицы
+                        • 📊 Статистика — бомбардиры, ассисты, рейтинг, гол + пас и игрок лиги
+                        • ⚖️ Сравнение команд — сравнение клубов по таблице
+                        • 🔔 Подписки — уведомления по лигам
+                        • ⭐ Любимая команда — персональная карточка команды
+
+                        Нажмите нужную кнопку в меню ниже.
                         """)
                 .replyMarkup(keyboardMarkup)
                 .build());
@@ -583,7 +911,7 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
     private void showMatchesMenu(long chatId) throws Exception {
         execute(SendMessage.builder()
                 .chatId(String.valueOf(chatId))
-                .text("⚽ Выберите лигу для просмотра расписания:")
+                .text("⚽ Выберите турнир для просмотра расписания:")
                 .replyMarkup(buildLeagueKeyboard("league_"))
                 .build());
     }
@@ -591,7 +919,7 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
     private void showTablesMenu(long chatId) throws Exception {
         execute(SendMessage.builder()
                 .chatId(String.valueOf(chatId))
-                .text("🏆 Выберите лигу для просмотра таблицы:")
+                .text("🏆 Выберите турнир для просмотра таблицы:")
                 .replyMarkup(buildLeagueKeyboard("table_"))
                 .build());
     }
@@ -609,6 +937,14 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                 .chatId(String.valueOf(chatId))
                 .text("📊 Выберите тип статистики:")
                 .replyMarkup(buildStatisticsKeyboard())
+                .build());
+    }
+
+    private void showCompareTeamsMenu(long chatId) throws Exception {
+        execute(SendMessage.builder()
+                .chatId(String.valueOf(chatId))
+                .text("⚖️ Выберите лигу для сравнения команд:")
+                .replyMarkup(buildLeagueKeyboard("compare_league_"))
                 .build());
     }
 
@@ -649,22 +985,120 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                 Match Tracker Bot — информационно-аналитический Telegram-бот для отслеживания футбольных событий.
 
                 Разделы:
-                ⚽ Матчи — расписание по лигам
+                ⚽ Матчи — расписание по лигам и турнирам
                 🏆 Таблицы — турнирные таблицы
                 🔔 Подписки — управление уведомлениями
-                📊 Статистика — бомбардиры, ассистенты и рейтинги
+                📊 Статистика — бомбардиры, ассистенты, рейтинг игроков, гол + пас и игрок лиги
+                ⚖️ Сравнение команд — сравнение клубов по таблице
                 ⭐ Любимая команда — карточка, матчи и персональные уведомления
 
                 Для возврата используйте кнопку «🏠 Главное меню».
                 """);
     }
 
-    private void sendStatsLeagueMenu(long chatId, String statType) throws Exception {
-        execute(SendMessage.builder()
-                .chatId(String.valueOf(chatId))
-                .text("Выберите лигу:")
-                .replyMarkup(buildLeagueKeyboard("stats_" + statType + "_"))
-                .build());
+    private void editMessage(long chatId, Integer messageId, String text, InlineKeyboardMarkup keyboard) throws Exception {
+        EditMessageText editMessage = new EditMessageText();
+        editMessage.setChatId(String.valueOf(chatId));
+        editMessage.setMessageId(messageId);
+        editMessage.setText(text);
+
+        if (keyboard != null) {
+            editMessage.setReplyMarkup(keyboard);
+        }
+
+        execute(editMessage);
+    }
+
+    private InlineKeyboardMarkup buildStatsLeagueKeyboard(String statType) {
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+
+        rows.add(List.of(InlineKeyboardButton.builder()
+                .text("🇩🇪 Bundesliga")
+                .callbackData("stats_" + statType + "_de1")
+                .build()));
+
+        rows.add(List.of(InlineKeyboardButton.builder()
+                .text("🇬🇧 Premier League")
+                .callbackData("stats_" + statType + "_en1")
+                .build()));
+
+        rows.add(List.of(InlineKeyboardButton.builder()
+                .text("🇪🇸 La Liga")
+                .callbackData("stats_" + statType + "_es1")
+                .build()));
+
+        rows.add(List.of(InlineKeyboardButton.builder()
+                .text("🇮🇹 Serie A")
+                .callbackData("stats_" + statType + "_it1")
+                .build()));
+
+        rows.add(List.of(InlineKeyboardButton.builder()
+                .text("🇫🇷 Ligue 1")
+                .callbackData("stats_" + statType + "_fr1")
+                .build()));
+
+        rows.add(List.of(
+                InlineKeyboardButton.builder()
+                        .text("⬅️ Назад")
+                        .callbackData("stats_back_menu")
+                        .build()
+        ));
+
+        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
+        keyboard.setKeyboard(rows);
+        return keyboard;
+    }
+
+    private InlineKeyboardMarkup buildStatsResultKeyboard(String statType) {
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+
+        rows.add(List.of(
+                InlineKeyboardButton.builder()
+                        .text("⬅️ Назад")
+                        .callbackData("stats_back_" + statType)
+                        .build()
+        ));
+
+        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
+        keyboard.setKeyboard(rows);
+        return keyboard;
+    }
+
+    private int getCurrentCallbackMessageId() {
+        return currentCallbackMessageId;
+    }
+
+    private void returnToStatsLeagueMenu(long chatId, String statType, int messageId) throws Exception {
+        editMessage(chatId, messageId, "Выберите лигу:", buildStatsLeagueKeyboard(statType));
+    }
+
+    private InlineKeyboardMarkup buildSingleBackKeyboard(String backCallback) {
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+        rows.add(List.of(
+                InlineKeyboardButton.builder()
+                        .text("⬅️ Назад")
+                        .callbackData(backCallback)
+                        .build()
+        ));
+
+        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
+        keyboard.setKeyboard(rows);
+        return keyboard;
+    }
+
+    private InlineKeyboardMarkup buildLeagueKeyboardWithBack(String prefix, String backCallback) {
+        List<List<InlineKeyboardButton>> rows = buildLeagueRows(prefix);
+
+        rows.add(List.of(
+                InlineKeyboardButton.builder()
+                        .text("⬅️ Назад")
+                        .callbackData(backCallback)
+                        .build()
+        ));
+
+        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
+        keyboard.setKeyboard(rows);
+        return keyboard;
     }
 
     private void sendLeagueSelectionMenu(long chatId, String text, String prefix) throws Exception {
@@ -675,7 +1109,24 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                 .build());
     }
 
+    private void sendLeagueSelectionMenuWithBack(long chatId,
+                                                 String text,
+                                                 String prefix,
+                                                 String backCallback) throws Exception {
+        execute(SendMessage.builder()
+                .chatId(String.valueOf(chatId))
+                .text(text)
+                .replyMarkup(buildLeagueKeyboardWithBack(prefix, backCallback))
+                .build());
+    }
+
     private InlineKeyboardMarkup buildLeagueKeyboard(String prefix) {
+        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
+        keyboard.setKeyboard(buildLeagueRows(prefix));
+        return keyboard;
+    }
+
+    private List<List<InlineKeyboardButton>> buildLeagueRows(String prefix) {
         List<List<InlineKeyboardButton>> rows = new ArrayList<>();
 
         rows.add(List.of(InlineKeyboardButton.builder()
@@ -703,9 +1154,17 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                 .callbackData(prefix + "fr1")
                 .build()));
 
-        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
-        keyboard.setKeyboard(rows);
-        return keyboard;
+        rows.add(List.of(InlineKeyboardButton.builder()
+                .text("🏆 Champions League")
+                .callbackData(prefix + "cl")
+                .build()));
+
+        rows.add(List.of(InlineKeyboardButton.builder()
+                .text("🌍 World Cup")
+                .callbackData(prefix + "wc")
+                .build()));
+
+        return rows;
     }
 
     private InlineKeyboardMarkup buildSubscriptionsKeyboard() {
@@ -747,6 +1206,16 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
         rows.add(List.of(InlineKeyboardButton.builder()
                 .text("⭐ Рейтинг игроков")
                 .callbackData("stats_menu_rating")
+                .build()));
+
+        rows.add(List.of(InlineKeyboardButton.builder()
+                .text("🔥 Гол + пас")
+                .callbackData("stats_menu_goalpluspass")
+                .build()));
+
+        rows.add(List.of(InlineKeyboardButton.builder()
+                .text("🏅 Игрок лиги")
+                .callbackData("stats_menu_playeroftheleague")
                 .build()));
 
         InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
@@ -814,28 +1283,218 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
             case "es1" -> "🇪🇸 La Liga";
             case "it1" -> "🇮🇹 Serie A";
             case "fr1" -> "🇫🇷 Ligue 1";
+            case "cl" -> "🏆 UEFA Champions League";
+            case "wc" -> "🌍 FIFA World Cup";
             default -> leagueCode;
         };
     }
 
+    private String buildCompetitionHeader(String leagueCode, ScheduleMatch match) {
+        if ("wc".equals(leagueCode)) {
+            String groupName = match.getGroupName();
+            if (groupName != null && !groupName.isBlank()) {
+                return "🏁 " + formatGroupName(groupName);
+            }
+
+            String stage = match.getStage();
+            if (stage != null && !stage.isBlank()) {
+                return "🏆 " + formatStageName(stage);
+            }
+
+            return "🏁 Матчи";
+        }
+
+        if ("cl".equals(leagueCode)) {
+            String stage = match.getStage();
+            if (stage != null && !stage.isBlank()) {
+                return "🏆 " + formatStageName(stage);
+            }
+            return "🏆 League Phase";
+        }
+
+        return "🏁 Тур " + match.getRound();
+    }
+
+    private String formatGroupName(String groupName) {
+        return switch (groupName) {
+            case "GROUP_A" -> "Группа A";
+            case "GROUP_B" -> "Группа B";
+            case "GROUP_C" -> "Группа C";
+            case "GROUP_D" -> "Группа D";
+            case "GROUP_E" -> "Группа E";
+            case "GROUP_F" -> "Группа F";
+            case "GROUP_G" -> "Группа G";
+            case "GROUP_H" -> "Группа H";
+            case "GROUP_I" -> "Группа I";
+            case "GROUP_J" -> "Группа J";
+            case "GROUP_K" -> "Группа K";
+            case "GROUP_L" -> "Группа L";
+            default -> groupName;
+        };
+    }
+
+    private String formatStageName(String stage) {
+        return switch (stage) {
+            case "GROUP_STAGE" -> "Групповой этап";
+            case "LEAGUE_STAGE" -> "League Phase";
+            case "LAST_16" -> "1/8 финала";
+            case "QUARTER_FINALS" -> "1/4 финала";
+            case "SEMI_FINALS" -> "1/2 финала";
+            case "THIRD_PLACE" -> "Матч за 3 место";
+            case "FINAL" -> "Финал";
+            case "PRELIMINARY_FINAL" -> "Предварительный финал";
+            case "PRELIMINARY_SEMI_FINALS" -> "Предварительный полуфинал";
+            case "PLAYOFF_ROUND_1" -> "Плей-офф";
+            case "PLAYOFF_ROUND_2" -> "Плей-офф";
+            case "PLAYOFFS" -> "Плей-офф";
+            default -> stage;
+        };
+    }
+
     private String shortenTeamName(String teamName, int maxLength) {
+        if (teamName == null) {
+            return "";
+        }
+
+        teamName = teamName.trim();
+
+        teamName = switch (teamName) {
+            case "Manchester City FC" -> "Man City";
+            case "Manchester United FC" -> "Man Utd";
+            case "Aston Villa FC" -> "Aston V";
+            case "Liverpool FC" -> "Liverpool";
+            case "Chelsea FC" -> "Chelsea";
+            case "Arsenal FC" -> "Arsenal";
+            case "Brighton & Hove Albion FC" -> "Brighton";
+            case "Newcastle United FC" -> "Newcastle";
+            case "Nottingham Forest FC" -> "Nottm";
+            case "Tottenham Hotspur FC" -> "Tottenham";
+            case "Crystal Palace FC" -> "C Palace";
+            case "West Ham United FC" -> "West Ham";
+            case "AFC Bournemouth" -> "B'mouth";
+            case "Leeds United FC" -> "Leeds";
+            case "Everton FC" -> "Everton";
+            case "Fulham FC" -> "Fulham";
+            case "Brentford FC" -> "Brentford";
+
+            case "FC Bayern München" -> "Bayern";
+            case "FC Bayern Munchen" -> "Bayern";
+            case "Bayer 04 Leverkusen" -> "Leverkusen";
+            case "Borussia Dortmund" -> "Dortmund";
+            case "RB Leipzig" -> "Leipzig";
+            case "VfB Stuttgart" -> "Stuttgart";
+            case "TSG Hoffenheim" -> "Hoffenhm";
+            case "TSG 1899 Hoffenheim" -> "Hoffenhm";
+            case "VfL Wolfsburg" -> "Wolfsburg";
+            case "Eintracht Frankfurt" -> "E.Frankf";
+            case "SC Freiburg" -> "Freiburg";
+            case "Borussia Mönchengladbach" -> "Gladbach";
+
+            case "Paris Saint-Germain FC" -> "PSG";
+            case "Olympique de Marseille" -> "Marseille";
+            case "Olympique Lyonnais" -> "Lyon";
+            case "AS Monaco FC" -> "Monaco";
+            case "LOSC Lille" -> "Lille";
+
+            case "FC Barcelona" -> "Barcelona";
+            case "Real Madrid CF" -> "Real M";
+            case "Atlético de Madrid" -> "Atletico";
+            case "Villarreal CF" -> "Villarreal";
+            case "Athletic Club" -> "Athletic";
+            case "Real Betis Balompié" -> "Betis";
+            case "Real Sociedad de Fútbol" -> "Sociedad";
+
+            case "FC Internazionale Milano" -> "Inter";
+            case "Juventus FC" -> "Juventus";
+            case "AC Milan" -> "Milan";
+            case "AS Roma" -> "Roma";
+            case "SS Lazio" -> "Lazio";
+            case "SSC Napoli" -> "Napoli";
+            case "Atalanta BC" -> "Atalanta";
+            default -> teamName;
+        };
+
+        teamName = teamName
+                .replace(" FC", "")
+                .replace(" CF", "")
+                .replace(" AFC", "")
+                .replace(" Calcio", "")
+                .replace(" Club", "")
+                .replace("  ", " ")
+                .trim();
+
         if (teamName.length() <= maxLength) {
             return teamName;
         }
+
         return teamName.substring(0, maxLength - 1) + "…";
     }
 
-    private String getTableZoneMarker(int position, int tableSize) {
-        if (position <= 4) {
-            return "U";
+    private String getTableZoneMarker(String leagueCode, int position, int tableSize) {
+        switch (leagueCode) {
+            case "cl":
+                if (position <= 8) {
+                    return "1/8";
+                }
+                if (position <= 24) {
+                    return "ПО";
+                }
+                return "В";
+
+            case "en1":
+            case "es1":
+                if (position <= 5) {
+                    return "ЛЧ";
+                }
+                if (position <= 7) {
+                    return "ЛЕ";
+                }
+                if (position == 8) {
+                    return "ЛК";
+                }
+                if (position > tableSize - 3) {
+                    return "В";
+                }
+                return ".";
+
+            case "de1":
+            case "it1":
+            case "fr1":
+                if (position <= 4) {
+                    return "ЛЧ";
+                }
+                if (position <= 6) {
+                    return "ЛЕ";
+                }
+                if (position == 7) {
+                    return "ЛК";
+                }
+                if (position > tableSize - 3) {
+                    return "В";
+                }
+                return ".";
+
+            default:
+                if (position <= 4) {
+                    return "ЛЧ";
+                }
+                if (position <= 6) {
+                    return "ЛЕ";
+                }
+                if (position > tableSize - 3) {
+                    return "В";
+                }
+                return ".";
         }
-        if (position <= 6) {
-            return "E";
-        }
-        if (position > tableSize - 3) {
-            return "R";
-        }
-        return ".";
+    }
+
+    private String getTableLegend(String leagueCode) {
+        return switch (leagueCode) {
+            case "cl" -> "1/8 — выход в 1/8, ПО — плей-офф, В — вылет";
+            case "en1", "es1" -> "ЛЧ — Лига чемпионов, ЛЕ — Лига Европы, ЛК — Лига конференций, В — вылет";
+            case "de1", "it1", "fr1" -> "ЛЧ — Лига чемпионов, ЛЕ — Лига Европы, ЛК — Лига конференций, В — вылет";
+            default -> "ЛЧ — еврокубки, ЛЕ — следующая зона, В — вылет";
+        };
     }
 
     private String buildLeagueTableMessage(String leagueCode,
@@ -849,19 +1508,19 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
                 .append(" — сезон 2025/2026\n\n");
 
         message.append("<pre>");
-        message.append(String.format("%-1s %-2s %-11s %2s %2s %2s %2s %6s %3s%n",
-                "Z", "#", "Команда", "И", "В", "Н", "П", "Мячи", "О"));
-        message.append("------------------------------------------\n");
+        message.append(String.format("%-3s%2s %-8s %2s %2s %2s %2s %5s %2s%n",
+                "З", "#", "Команда", "И", "В", "Н", "П", "М", "О"));
+        message.append("-----------------------------------\n");
 
         int limit = fullTable ? table.size() : Math.min(10, table.size());
 
         for (int i = 0; i < limit; i++) {
             TableEntry entry = table.get(i);
 
-            message.append(String.format("%-1s %-2d %-11s %2d %2d %2d %2d %6s %3d%n",
-                    getTableZoneMarker(entry.getPosition(), table.size()),
+            message.append(String.format("%-3s%2d %-8s %2d %2d %2d %2d %5s %2d%n",
+                    getTableZoneMarker(leagueCode, entry.getPosition(), table.size()),
                     entry.getPosition(),
-                    shortenTeamName(entry.getTeamName(), 11),
+                    shortenTeamName(entry.getTeamName(), 8),
                     entry.getPlayed(),
                     entry.getWins(),
                     entry.getDraws(),
@@ -872,7 +1531,7 @@ public class MatchTrackerBot extends TelegramLongPollingBot {
         }
 
         message.append("</pre>\n");
-        message.append("U — Топ-4   E — Еврокубки   R — Вылет");
+        message.append(getTableLegend(leagueCode));
 
         if (!fullTable && table.size() > 10) {
             message.append("\nПоказаны первые 10 команд.");
